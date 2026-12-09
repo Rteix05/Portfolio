@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { motion, type Variants } from 'framer-motion';
 import Navbar from '@/components/Navbar';
 import WaveMesh from '@/components/WaveMesh';
@@ -8,6 +8,7 @@ import { Space_Grotesk } from 'next/font/google';
 import { LuMail, LuPhone, LuLinkedin } from 'react-icons/lu';
 import { SiGithub } from 'react-icons/si';
 import { SUJETS_CONTACT } from '@/lib/contact';
+import Turnstile, { type TurnstileHandle } from '@/components/Turnstile';
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
@@ -41,6 +42,8 @@ export default function ContactPage() {
   const [formData, setFormData] = useState({ name: '', email: '', subject: '', message: '', company: '' });
   const [status, setStatus] = useState<'idle' | 'sending' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const [captcha, setCaptcha] = useState('');
+  const turnstile = useRef<TurnstileHandle>(null);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -48,13 +51,18 @@ export default function ContactPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!captcha) {
+      setStatus('error');
+      setErrorMessage('Merci de patienter pendant la vérification anti-robot.');
+      return;
+    }
     setStatus('sending');
     setErrorMessage('');
     try {
       const res = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, captcha }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -65,6 +73,8 @@ export default function ContactPage() {
     } catch (err) {
       setStatus('error');
       setErrorMessage(err instanceof Error ? err.message : "Échec de l'envoi du message.");
+    } finally {
+      turnstile.current?.reset();
     }
   };
 
@@ -192,6 +202,9 @@ export default function ContactPage() {
 
             {/* Honeypot anti-spam, invisible aux humains */}
             <input type="text" name="company" value={formData.company} onChange={handleChange} tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
+
+            {/* Vérification anti-robot Cloudflare, le plus souvent sans action de l'utilisateur */}
+            <Turnstile ref={turnstile} onToken={setCaptcha} />
 
             <div className="flex flex-wrap items-center gap-4">
               <button

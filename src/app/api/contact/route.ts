@@ -7,6 +7,30 @@ const CONTACT_EMAIL = 'contact@rafaelteixeira.fr';
 const MAX_LENGTH = { name: 100, email: 254, subject: 150, message: 5000 };
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Clé secrète de test Cloudflare (valide toujours) hors production, pour développer sans compte
+const TURNSTILE_SECRET =
+  process.env.TURNSTILE_SECRET_KEY ||
+  (process.env.NODE_ENV !== 'production' ? '1x0000000000000000000000000000000AA' : undefined);
+
+/** Vérifie auprès de Cloudflare que le jeton Turnstile vient bien d'un humain. */
+async function captchaValide(jeton: string, ip: string | null) {
+  if (!TURNSTILE_SECRET) {
+    console.error('TURNSTILE_SECRET_KEY is not configured.');
+    return false;
+  }
+  const donnees = new URLSearchParams({ secret: TURNSTILE_SECRET, response: jeton });
+  if (ip) donnees.set('remoteip', ip);
+  try {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: donnees });
+    const resultat = (await res.json()) as { success?: boolean; 'error-codes'?: string[] };
+    if (!resultat.success) console.warn('Turnstile refusé :', resultat['error-codes']);
+    return resultat.success === true;
+  } catch (err) {
+    console.error('Turnstile verification error:', err);
+    return false;
+  }
+}
+
 export async function POST(request: NextRequest) {
   let body: unknown;
   try {
@@ -15,11 +39,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
   }
 
-  const { name, email, subject, message, company } = (body ?? {}) as Record<string, unknown>;
+  const { name, email, subject, message, company, captcha } = (body ?? {}) as Record<string, unknown>;
 
   // Honeypot: bots fill hidden fields, humans don't.
   if (typeof company === 'string' && company.trim() !== '') {
     return NextResponse.json({ ok: true });
+  }
+
+  const ip = request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+  if (typeof captcha !== 'string' || !captcha || !(await captchaValide(captcha, ip))) {
+    return NextResponse.json({ error: 'Vérification anti-robot échouée, merci de réessayer.' }, { status: 403 });
   }
 
   if (typeof name !== 'string' || typeof email !== 'string' || typeof message !== 'string') {
